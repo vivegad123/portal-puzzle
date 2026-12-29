@@ -43,7 +43,8 @@
   // '2' = Orange Bot spawn (Left/Right + Up)
   // 'E' = Exit airlock
   // 'B' = Floor pressure button
-  // 'C' = Weighted companion cube
+  // 'C' = Movable weighted box
+  // 'O' = Movable energy sphere / puzzle orb
   const LEVELS = [
     {
       name: "Chamber 01 — Dual Entry",
@@ -59,7 +60,7 @@
         "#...==.............#",
         "#............==....#",
         "#..................#",
-        "#1.2.............E.#",
+        "#1.2.C...........E.#",
         "#####XXXXXXXXXX#####",
         "####################"
       ]
@@ -76,15 +77,15 @@
         "#..................#",
         "#......====......W.#",
         "#................W.#",
-        "#..............D.W.#",
-        "#..............D...#",
-        "#1.2.C...B.....D.E.#",
+        "#..W...........D.W.#",
+        "#..W...........D...#",
+        "#1.2.C...O..B..D.E.#",
         "####################",
         "####################"
       ]
     },
     {
-      name: "Chamber 03 — Portal Leap",
+      name: "Chamber 03 — Portal Transport",
       map: [
         "####################",
         "#..................#",
@@ -96,8 +97,8 @@
         "#..W...............#",
         "#..W...====....D...#",
         "#..W...........D...#",
-        "#..............D...#",
-        "#1.2.C...B.....D.E.#",
+        "#..W...........D...#",
+        "#1.2.C...O..B..D.E.#",
         "######XXXXXXXX######",
         "####################"
       ]
@@ -171,7 +172,7 @@
       })
     ],
     activeShooterIndex: 0,
-    cube: null,
+    objects: [],
     button: null,
     exit: { col: 0, row: 0 },
     portals: {
@@ -202,7 +203,7 @@
     state.levelIndex = (index + LEVELS.length) % LEVELS.length;
     const level = LEVELS[state.levelIndex];
     state.grid = [];
-    state.cube = null;
+    state.objects = [];
     state.button = null;
     state.portals.blue = null;
     state.portals.orange = null;
@@ -232,7 +233,10 @@
           resetCharacter(char);
           row.push(".");
         } else if (ch === "C") {
-          state.cube = {
+          state.objects.push({
+            kind: "box",
+            spawnX: c * TILE + 6,
+            spawnY: r * TILE + 12,
             x: c * TILE + 6,
             y: r * TILE + 12,
             w: 28,
@@ -240,8 +244,27 @@
             vx: 0,
             vy: 0,
             onGround: false,
-            portalCooldown: 0
-          };
+            portalCooldown: 0,
+            friction: 0.72,
+            pushSpeed: 145
+          });
+          row.push(".");
+        } else if (ch === "O") {
+          state.objects.push({
+            kind: "orb",
+            spawnX: c * TILE + 8,
+            spawnY: r * TILE + 16,
+            x: c * TILE + 8,
+            y: r * TILE + 16,
+            w: 24,
+            h: 24,
+            vx: 0,
+            vy: 0,
+            onGround: false,
+            portalCooldown: 0,
+            friction: 0.88,
+            pushSpeed: 195
+          });
           row.push(".");
         } else if (ch === "B") {
           state.button = { col: c, row: r };
@@ -286,7 +309,7 @@
       w: TILE - 12,
       h: 12
     };
-    if (state.cube && rectOverlap(state.cube, btnRect)) return true;
+    if (state.objects.some((obj) => rectOverlap(obj, btnRect))) return true;
     return state.characters.some((char) => rectOverlap(char, btnRect));
   }
 
@@ -416,17 +439,25 @@
       char.runCycle = 0;
     }
 
-    // Push companion cube if colliding horizontally
-    if (state.cube && rectOverlap(char, state.cube)) {
-      const pCenter = char.x + char.w / 2;
-      const cCenter = state.cube.x + state.cube.w / 2;
-      if (Math.abs(char.y + char.h - state.cube.y) > 8) {
-        const pushDir = pCenter < cCenter ? 1 : -1;
-        state.cube.vx = pushDir * 140;
+    // Interact with movable boxes & puzzle orbs (stand on top or push horizontally)
+    for (const obj of state.objects) {
+      if (!rectOverlap(char, obj)) continue;
+
+      const prevBottom = char.y + char.h - preVy * dt;
+      if (preVy >= 0 && prevBottom <= obj.y + 8) {
+        char.y = obj.y - char.h;
+        char.vy = 0;
+        char.onGround = true;
+        char.coyoteTimer = PHYSICS.coyoteTime;
+      } else {
+        const pCenter = char.x + char.w / 2;
+        const oCenter = obj.x + obj.w / 2;
+        const pushDir = pCenter < oCenter ? 1 : -1;
+        obj.vx = pushDir * obj.pushSpeed;
         if (pushDir > 0) {
-          char.x = state.cube.x - char.w;
+          char.x = obj.x - char.w;
         } else {
-          char.x = state.cube.x + state.cube.w;
+          char.x = obj.x + obj.w;
         }
       }
     }
@@ -470,22 +501,39 @@
     }
   }
 
-  function updateCube(dt) {
-    const c = state.cube;
-    if (!c) return;
-    if (c.portalCooldown > 0) c.portalCooldown -= dt;
+  function updateObjects(dt) {
+    for (const obj of state.objects) {
+      if (obj.portalCooldown > 0) obj.portalCooldown -= dt;
 
-    c.vy = Math.min(PHYSICS.maxFall, c.vy + PHYSICS.gravity * dt);
-    const preVx = c.vx;
-    const preVy = c.vy;
-    moveAndCollide(c, dt);
+      obj.vy = Math.min(PHYSICS.maxFall, obj.vy + PHYSICS.gravity * dt);
+      const preVx = obj.vx;
+      const preVy = obj.vy;
+      moveAndCollide(obj, dt);
 
-    if (c.onGround) {
-      c.vx *= 0.72;
-      if (Math.abs(c.vx) < 4) c.vx = 0;
+      if (obj.onGround) {
+        obj.vx *= obj.friction;
+        if (Math.abs(obj.vx) < 4) obj.vx = 0;
+      }
+
+      // Respawn object if it falls into a plasma pit
+      const centerCol = Math.floor((obj.x + obj.w / 2) / TILE);
+      const feetRow = Math.floor((obj.y + obj.h - 2) / TILE);
+      if (
+        centerCol >= 0 &&
+        centerCol < COLS &&
+        feetRow >= 0 &&
+        feetRow < ROWS &&
+        state.grid[feetRow][centerCol] === "X"
+      ) {
+        obj.x = obj.spawnX;
+        obj.y = obj.spawnY;
+        obj.vx = 0;
+        obj.vy = 0;
+        continue;
+      }
+
+      tryTeleportEntity(obj, preVx, preVy);
     }
-
-    tryTeleportEntity(c, preVx, preVy);
   }
 
   function tryTeleportEntity(entity, preVx = entity.vx, preVy = entity.vy) {
@@ -829,22 +877,46 @@
       drawPortal(color, portal, t);
     }
 
-    // Companion Cube
-    if (state.cube) {
-      const c = state.cube;
+    // Movable Boxes & Puzzle Orbs
+    for (const obj of state.objects) {
       ctx.save();
-      ctx.fillStyle = "#cbd5e1";
-      ctx.fillRect(c.x, c.y, c.w, c.h);
-      ctx.strokeStyle = "#475569";
-      ctx.lineWidth = 2;
-      ctx.strokeRect(c.x, c.y, c.w, c.h);
+      if (obj.kind === "box") {
+        ctx.fillStyle = "#cbd5e1";
+        ctx.fillRect(obj.x, obj.y, obj.w, obj.h);
+        ctx.strokeStyle = "#475569";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(obj.x, obj.y, obj.w, obj.h);
 
-      ctx.fillStyle = "#ff7b00";
-      ctx.shadowColor = "#ff7b00";
-      ctx.shadowBlur = 8;
-      ctx.beginPath();
-      ctx.arc(c.x + c.w / 2, c.y + c.h / 2, 5, 0, Math.PI * 2);
-      ctx.fill();
+        ctx.strokeStyle = "#64748b";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(obj.x + 4, obj.y + 4, obj.w - 8, obj.h - 8);
+
+        ctx.fillStyle = "#ff7b00";
+        ctx.shadowColor = "#ff7b00";
+        ctx.shadowBlur = 8;
+        ctx.beginPath();
+        ctx.arc(obj.x + obj.w / 2, obj.y + obj.h / 2, 5, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        const ox = obj.x + obj.w / 2;
+        const oy = obj.y + obj.h / 2;
+        const r = obj.w / 2;
+        ctx.shadowColor = "#a855f7";
+        ctx.shadowBlur = 12;
+        ctx.fillStyle = "#1e1b4b";
+        ctx.beginPath();
+        ctx.arc(ox, oy, r, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = "#c084fc";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.fillStyle = "#00e5ff";
+        ctx.beginPath();
+        ctx.arc(ox, oy, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
     }
 
@@ -1094,7 +1166,7 @@
 
     if (!state.completed) {
       state.characters.forEach((char, idx) => updateCharacter(char, idx, dt));
-      updateCube(dt);
+      updateObjects(dt);
       checkChamberComplete();
     }
     updateParticles(dt);
