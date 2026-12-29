@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Portal Puzzle</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-container">
+    <header class="game-header">
+      <div class="title-group">
+        <h1>PORTAL PUZZLE</h1>
+        <span class="badge" id="level-indicator">Chamber 01</span>
+      </div>
+      <div class="controls-bar">
+        <button id="btn-prev" class="btn" title="Previous Chamber">Prev</button>
+        <button id="btn-reset" class="btn btn-accent" title="Reset Chamber (R)">Reset</button>
+        <button id="btn-next" class="btn" title="Next Chamber">Next</button>
+      </div>
+    </header>
+
+    <main class="canvas-wrapper">
+      <canvas id="gameCanvas" width="800" height="560"></canvas>
+      <div id="overlay" class="overlay hidden">
+        <div class="overlay-card">
+          <h2 id="overlay-title">Chamber Complete</h2>
+          <p id="overlay-subtitle">Test subject performance: satisfactory.</p>
+          <button id="btn-overlay-action" class="btn btn-accent">Next Chamber</button>
+        </div>
+      </div>
+    </main>
+
+    <footer class="game-footer">
+      <div class="legend">
+        <span><kbd>W A S D</kbd> / <kbd>Arrows</kbd> Move</span>
+        <span><kbd>Left Click</kbd> Blue Portal</span>
+        <span><kbd>Right Click</kbd> Orange Portal</span>
+        <span><kbd>R</kbd> Reset</span>
+      </div>
+      <div class="portal-status">
+        <span class="portal-pill blue" id="blue-status">Blue: --</span>
+        <span class="portal-pill orange" id="orange-status">Orange: --</span>
+      </div>
+    </footer>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
