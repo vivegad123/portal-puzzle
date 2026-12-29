@@ -39,6 +39,7 @@
   // '=' = Hover tech platform (solid walkable bridge)
   // 'X' = Plasma hazard pit (respawns character on touch)
   // 'D' = Energy barrier (solid & blocks portals until button is pressed)
+  // '|' = Permanent containment glass barrier (blocks players & objects, allows portal shots)
   // '1' = Cyan Bot spawn (A/D + W)
   // '2' = Orange Bot spawn (Left/Right + Up)
   // 'E' = Exit airlock
@@ -47,59 +48,59 @@
   // 'O' = Movable energy sphere / puzzle orb
   const LEVELS = [
     {
-      name: "Chamber 01 — Dual Entry",
+      name: "Chamber 01 — Portal Divide",
       map: [
         "####################",
-        "#..................#",
-        "#..................#",
-        "#..................#",
-        "#...........====...#",
-        "#..................#",
-        "#......====........#",
-        "#..................#",
-        "#...==.............#",
-        "#............==....#",
-        "#..................#",
-        "#1.2.C...........E.#",
-        "#####XXXXXXXXXX#####",
-        "####################"
-      ]
-    },
-    {
-      name: "Chamber 02 — Co-op Barrier",
-      map: [
-        "####################",
-        "#..................#",
-        "#..................#",
-        "#..W...............#",
-        "#..W...............#",
-        "#..W......====.....#",
-        "#..................#",
-        "#......====......W.#",
-        "#................W.#",
-        "#..W...........D.W.#",
-        "#..W...........D...#",
-        "#1.2.C...O..B..D.E.#",
+        "#........#.........#",
+        "#........#.........#",
+        "#........|.........#",
+        "#........|.........#",
+        "#........|....===..#",
+        "#........|.........#",
+        "#........|.........#",
+        "#W.......|........W#",
+        "#W.......|........W#",
+        "#W.......|........W#",
+        "#W1.2.C..|.......E.#",
         "####################",
         "####################"
       ]
     },
     {
-      name: "Chamber 03 — Portal Transport",
+      name: "Chamber 02 — Barrier Vault",
       map: [
         "####################",
-        "#..................#",
-        "#..................#",
-        "#...............W..#",
-        "#...............W..#",
-        "#.........====..W..#",
-        "#..................#",
-        "#..W...............#",
-        "#..W...====....D...#",
-        "#..W...........D...#",
-        "#..W...........D...#",
-        "#1.2.C...O..B..D.E.#",
-        "######XXXXXXXX######",
+        "#.......#..........#",
+        "#.......#..........#",
+        "#.......|..........#",
+        "#.......|..........#",
+        "#.......|...===....#",
+        "#.......|..........#",
+        "#.......|..........#",
+        "#W......|.....W....#",
+        "#W......|.....W.D..#",
+        "#W......|.....W.D..#",
+        "#W1.2.CO|..B....D.E#",
+        "####################",
+        "####################"
+      ]
+    },
+    {
+      name: "Chamber 03 — Containment Gauntlet",
+      map: [
+        "####################",
+        "#........#.........#",
+        "#........#.........#",
+        "#........|.........#",
+        "#........|........W#",
+        "#........|........W#",
+        "#........|........W#",
+        "#........|...B.....#",
+        "#W.......|..====..W#",
+        "#W.......|......D.W#",
+        "#W.......|......D.W#",
+        "#W1.2.CO.|......D.E#",
+        "#####XXXX###########",
         "####################"
       ]
     }
@@ -316,7 +317,7 @@
   function isTileSolid(col, row) {
     if (col < 0 || col >= COLS || row < 0 || row >= ROWS) return true;
     const tile = state.grid[row][col];
-    if (tile === "#" || tile === "W" || tile === "=") return true;
+    if (tile === "#" || tile === "W" || tile === "=" || tile === "|") return true;
     if (tile === "D") return !isButtonActive();
     return false;
   }
@@ -798,6 +799,31 @@
           ctx.strokeRect(x + 0.5, y + 0.5, TILE - 1, TILE - 1);
           ctx.strokeStyle = "rgba(0, 229, 255, 0.35)";
           ctx.strokeRect(x + 5, y + 5, TILE - 10, TILE - 10);
+        } else if (tile === "|") {
+          // Permanent containment glass barrier (blocks movement, allows portal shots)
+          ctx.save();
+          ctx.fillStyle = "rgba(56, 189, 248, 0.16)";
+          ctx.fillRect(x + 13, y, 14, TILE);
+
+          ctx.strokeStyle = "rgba(56, 189, 248, 0.65)";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(x + 14, y);
+          ctx.lineTo(x + 14, y + TILE);
+          ctx.moveTo(x + 26, y);
+          ctx.lineTo(x + 26, y + TILE);
+          ctx.stroke();
+
+          // Diagonal energy lattice
+          ctx.strokeStyle = "rgba(186, 230, 253, 0.35)";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(x + 15, y + 6);
+          ctx.lineTo(x + 25, y + 16);
+          ctx.moveTo(x + 15, y + 22);
+          ctx.lineTo(x + 25, y + 32);
+          ctx.stroke();
+          ctx.restore();
         } else if (tile === "D") {
           if (!active) {
             ctx.save();
