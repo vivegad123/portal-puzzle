@@ -499,16 +499,14 @@
     }
   }
 
-  function shootPortal(type) {
-    if (state.completed) return;
-
+  function findPortalTarget() {
     const shooter = state.characters[state.activeShooterIndex];
     const startX = shooter.x + shooter.w / 2;
     const startY = shooter.y + shooter.h / 2;
     const dx = state.mouse.x - startX;
     const dy = state.mouse.y - startY;
     const len = Math.hypot(dx, dy);
-    if (len < 1) return;
+    if (len < 1) return null;
 
     const stepX = (dx / len) * 4;
     const stepY = (dy / len) * 4;
@@ -523,33 +521,58 @@
       const col = Math.floor(rx / TILE);
       const row = Math.floor(ry / TILE);
 
-      if (col < 0 || col >= COLS || row < 0 || row >= ROWS) break;
-      if (isBarrierActive(col, row)) break;
+      if (col < 0 || col >= COLS || row < 0 || row >= ROWS) return null;
+      if (isBarrierActive(col, row)) {
+        return { hitX: rx, hitY: ry, valid: false };
+      }
 
       if (isWall(col, row)) {
         const tile = state.grid[row][col];
-        if (tile === "W") {
-          let nx = prevCol - col;
-          let ny = prevRow - row;
-          if (Math.abs(nx) + Math.abs(ny) !== 1) {
-            if (Math.abs(stepX) > Math.abs(stepY)) {
-              nx = stepX > 0 ? -1 : 1;
-              ny = 0;
-            } else {
-              nx = 0;
-              ny = stepY > 0 ? -1 : 1;
-            }
-          }
-          if (isTileSolid(col + nx, row + ny)) return;
-          state.portals[type] = { col, row, nx, ny };
-          updatePortalUI();
+        if (tile !== "W") {
+          return { hitX: rx, hitY: ry, valid: false };
         }
-        break;
+        let nx = prevCol - col;
+        let ny = prevRow - row;
+        if (Math.abs(nx) + Math.abs(ny) !== 1) {
+          if (Math.abs(stepX) > Math.abs(stepY)) {
+            nx = stepX > 0 ? -1 : 1;
+            ny = 0;
+          } else {
+            nx = 0;
+            ny = stepY > 0 ? -1 : 1;
+          }
+        }
+        if (isTileSolid(col + nx, row + ny)) {
+          return { hitX: rx, hitY: ry, valid: false };
+        }
+        return { col, row, nx, ny, hitX: rx, hitY: ry, valid: true };
       }
 
       prevCol = col;
       prevRow = row;
     }
+    return null;
+  }
+
+  function shootPortal(type) {
+    if (state.completed) return;
+    const target = findPortalTarget();
+    if (!target || !target.valid) return;
+
+    const otherType = type === "blue" ? "orange" : "blue";
+    const other = state.portals[otherType];
+    if (other && other.col === target.col && other.row === target.row) {
+      return;
+    }
+
+    state.portals[type] = {
+      col: target.col,
+      row: target.row,
+      nx: target.nx,
+      ny: target.ny,
+      spawnTime: state.time
+    };
+    updatePortalUI();
   }
 
   // --- 2D Futuristic Science-Lab Rendering ---
