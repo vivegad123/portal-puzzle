@@ -17,34 +17,49 @@
   const COLS = 20; // 800 / 40
   const ROWS = 14; // 560 / 40
 
+  // Physics constants tuned for crisp, responsive 2D platforming
+  const PHYSICS = {
+    gravity: 1350,
+    maxFall: 680,
+    moveSpeed: 245,
+    groundAccel: 2600,
+    groundDecel: 2800,
+    airAccel: 1700,
+    airDecel: 900,
+    jumpVel: -505,
+    jumpCutMultiplier: 0.48,
+    coyoteTime: 0.1,
+    jumpBufferTime: 0.12
+  };
+
   // Tile legend:
-  // '#' = Reinforced lab wall (non-portalable)
-  // 'W' = Portalable ceramic wall
-  // '.' = Lab floor plating
-  // '=' = Hover tech platform (walkable bridge over plasma/abyss)
-  // 'X' = Plasma abyss / hazard pit (blocks walking, portals shoot across)
-  // 'D' = Energy barrier (blocks walking & portals until button is active)
-  // 'P' = Player start
+  // '#' = Reinforced lab wall (non-portalable, solid)
+  // 'W' = Portalable ceramic wall (solid, accepts portals)
+  // '.' = Open lab air
+  // '=' = Hover tech platform (solid walkable bridge)
+  // 'X' = Plasma hazard pit (resets player on touch)
+  // 'D' = Energy barrier (solid & blocks portals until button is pressed)
+  // 'P' = Player spawn
   // 'E' = Exit airlock
   // 'B' = Floor pressure button
-  // 'C' = Weighted companion cube
+  // 'C' = Weighted companion cube (pushable, affected by gravity)
   const LEVELS = [
     {
       name: "Chamber 01 — Lab Entry",
       map: [
         "####################",
-        "#P.....#...........#",
-        "#......#...........#",
-        "#..WW..#.....WW....#",
-        "#......#...........#",
-        "#......#...........#",
-        "########...........#",
-        "#..........==......#",
-        "#....WW....XX......#",
-        "#..........XX..E...#",
-        "#..........==......#",
         "#..................#",
         "#..................#",
+        "#..................#",
+        "#...........====...#",
+        "#..................#",
+        "#......====........#",
+        "#..................#",
+        "#...==.............#",
+        "#............==....#",
+        "#..................#",
+        "#P...............E.#",
+        "#####XXXXXXXXXX#####",
         "####################"
       ]
     },
@@ -52,37 +67,37 @@
       name: "Chamber 02 — Laser Barrier",
       map: [
         "####################",
-        "#P.....#...........#",
-        "#..C...#...........#",
-        "#......#.....WW....#",
-        "#..WW..#...........#",
-        "#......#...........#",
-        "########DDD#########",
-        "#..........#.......#",
-        "#....B.....D...E...#",
-        "#..........#.......#",
-        "#....WW....#..WW...#",
-        "#..........#.......#",
         "#..................#",
+        "#..................#",
+        "#..W...............#",
+        "#..W...............#",
+        "#..W......====.....#",
+        "#..................#",
+        "#......====......W.#",
+        "#................W.#",
+        "#..............D.W.#",
+        "#..............D...#",
+        "#P..C....B.....D.E.#",
+        "####################",
         "####################"
       ]
     },
     {
-      name: "Chamber 03 — Plasma Bridge",
+      name: "Chamber 03 — Portal Leap",
       map: [
         "####################",
-        "#P.....XXXX........#",
-        "#......XXXX........#",
-        "#..WW..====...WW...#",
-        "#......XXXX........#",
-        "#......XXXX........#",
-        "#......XXXX..#######",
-        "#......XXXX..D.....#",
-        "#..C...====..D.B...#",
-        "#......XXXX..D.....#",
-        "#..WW..XXXX..#..E..#",
-        "#......XXXX..#.....#",
-        "#............#.....#",
+        "#..................#",
+        "#..................#",
+        "#...............W..#",
+        "#...............W..#",
+        "#.........====..W..#",
+        "#..................#",
+        "#..W...............#",
+        "#..W...====....D...#",
+        "#..W...........D...#",
+        "#..............D...#",
+        "#P..C....B.....D.E.#",
+        "######XXXXXXXX######",
         "####################"
       ]
     }
@@ -101,10 +116,23 @@
   const state = {
     levelIndex: 0,
     grid: [],
-    player: { x: 0, y: 0, dirX: 1, dirY: 0 },
+    spawn: { x: 40, y: 440 },
+    player: {
+      x: 40,
+      y: 440,
+      w: 24,
+      h: 32,
+      vx: 0,
+      vy: 0,
+      facing: 1,
+      onGround: false,
+      coyoteTimer: 0,
+      jumpBufferTimer: 0,
+      portalCooldown: 0,
+      runCycle: 0
+    },
     cube: null,
     button: null,
-    barriers: [],
     exit: { col: 0, row: 0 },
     portals: {
       blue: null,
@@ -112,7 +140,6 @@
     },
     mouse: { x: canvas.width / 2, y: canvas.height / 2 },
     completed: false,
-    moveCooldown: 0,
     keys: new Set(),
     time: 0
   };
@@ -123,7 +150,6 @@
     state.grid = [];
     state.cube = null;
     state.button = null;
-    state.barriers = [];
     state.portals.blue = null;
     state.portals.orange = null;
     state.completed = false;
@@ -135,20 +161,30 @@
       for (let c = 0; c < COLS; c++) {
         const ch = line[c] || "#";
         if (ch === "P") {
-          state.player = { x: c, y: r, dirX: 1, dirY: 0 };
+          state.spawn = {
+            x: c * TILE + (TILE - state.player.w) / 2,
+            y: r * TILE + (TILE - state.player.h)
+          };
+          resetPlayer();
           row.push(".");
         } else if (ch === "C") {
-          state.cube = { x: c, y: r };
+          state.cube = {
+            x: c * TILE + 6,
+            y: r * TILE + 12,
+            w: 28,
+            h: 28,
+            vx: 0,
+            vy: 0,
+            onGround: false,
+            portalCooldown: 0
+          };
           row.push(".");
         } else if (ch === "B") {
-          state.button = { x: c, y: r };
+          state.button = { col: c, row: r };
           row.push(".");
         } else if (ch === "E") {
           state.exit = { col: c, row: r };
           row.push(".");
-        } else if (ch === "D") {
-          state.barriers.push({ col: c, row: r });
-          row.push("D");
         } else {
           row.push(ch);
         }
@@ -160,6 +196,18 @@
     updatePortalUI();
   }
 
+  function resetPlayer() {
+    state.player.x = state.spawn.x;
+    state.player.y = state.spawn.y;
+    state.player.vx = 0;
+    state.player.vy = 0;
+    state.player.facing = 1;
+    state.player.onGround = false;
+    state.player.coyoteTimer = 0;
+    state.player.jumpBufferTimer = 0;
+    state.player.portalCooldown = 0;
+  }
+
   function updatePortalUI() {
     blueStatus.textContent = state.portals.blue
       ? `Blue: (${state.portals.blue.col}, ${state.portals.blue.row})`
@@ -169,17 +217,33 @@
       : "Orange: --";
   }
 
-  function isButtonActive() {
-    if (!state.button) return true;
-    if (state.cube && state.cube.x === state.button.x && state.cube.y === state.button.y) {
-      return true;
-    }
-    return state.player.x === state.button.x && state.player.y === state.button.y;
+  function rectOverlap(a, b) {
+    return (
+      a.x < b.x + b.w &&
+      a.x + a.w > b.x &&
+      a.y < b.y + b.h &&
+      a.y + a.h > b.y
+    );
   }
 
-  function isBarrierActive(col, row) {
-    if (col < 0 || col >= COLS || row < 0 || row >= ROWS) return false;
-    return state.grid[row][col] === "D" && !isButtonActive();
+  function isButtonActive() {
+    if (!state.button) return true;
+    const btnRect = {
+      x: state.button.col * TILE + 6,
+      y: state.button.row * TILE + TILE - 12,
+      w: TILE - 12,
+      h: 12
+    };
+    if (state.cube && rectOverlap(state.cube, btnRect)) return true;
+    return rectOverlap(state.player, btnRect);
+  }
+
+  function isTileSolid(col, row) {
+    if (col < 0 || col >= COLS || row < 0 || row >= ROWS) return true;
+    const tile = state.grid[row][col];
+    if (tile === "#" || tile === "W" || tile === "=") return true;
+    if (tile === "D") return !isButtonActive();
+    return false;
   }
 
   function isWall(col, row) {
@@ -188,89 +252,159 @@
     return tile === "#" || tile === "W";
   }
 
-  function isWalkable(col, row) {
+  function isBarrierActive(col, row) {
     if (col < 0 || col >= COLS || row < 0 || row >= ROWS) return false;
-    const tile = state.grid[row][col];
-    if (tile === "." || tile === "=") return true;
-    if (tile === "D") return isButtonActive();
-    return false;
+    return state.grid[row][col] === "D" && !isButtonActive();
   }
 
-  function getPortalAt(col, row) {
-    if (state.portals.blue && state.portals.blue.col === col && state.portals.blue.row === row) {
-      return { color: "blue", portal: state.portals.blue, other: state.portals.orange };
-    }
-    if (state.portals.orange && state.portals.orange.col === col && state.portals.orange.row === row) {
-      return { color: "orange", portal: state.portals.orange, other: state.portals.blue };
-    }
-    return null;
-  }
+  function moveAndCollide(entity, dt) {
+    // Horizontal movement & collision
+    entity.x += entity.vx * dt;
+    const leftCol = Math.floor(entity.x / TILE);
+    const rightCol = Math.floor((entity.x + entity.w - 0.001) / TILE);
+    const topRow = Math.floor(entity.y / TILE);
+    const bottomRow = Math.floor((entity.y + entity.h - 0.001) / TILE);
 
-  function tryMove(dx, dy) {
-    if (state.completed) return;
-    state.player.dirX = dx;
-    state.player.dirY = dy;
-
-    const targetX = state.player.x + dx;
-    const targetY = state.player.y + dy;
-
-    const hitPortal = getPortalAt(targetX, targetY);
-    if (hitPortal && hitPortal.other) {
-      const dest = hitPortal.other;
-      const outX = dest.col + dest.nx;
-      const outY = dest.row + dest.ny;
-      if (isWalkable(outX, outY) && !(state.cube && state.cube.x === outX && state.cube.y === outY)) {
-        state.player.x = outX;
-        state.player.y = outY;
-        state.player.dirX = dest.nx;
-        state.player.dirY = dest.ny;
-        checkWin();
-        return;
-      }
-    }
-
-    if (state.cube && state.cube.x === targetX && state.cube.y === targetY) {
-      const cubeNextX = state.cube.x + dx;
-      const cubeNextY = state.cube.y + dy;
-      const cubePortal = getPortalAt(cubeNextX, cubeNextY);
-
-      if (cubePortal && cubePortal.other) {
-        const dest = cubePortal.other;
-        const outX = dest.col + dest.nx;
-        const outY = dest.row + dest.ny;
-        if (isWalkable(outX, outY)) {
-          state.cube.x = outX;
-          state.cube.y = outY;
-          state.player.x = targetX;
-          state.player.y = targetY;
-          checkWin();
-          return;
+    if (entity.vx > 0) {
+      for (let r = topRow; r <= bottomRow; r++) {
+        if (isTileSolid(rightCol, r)) {
+          entity.x = rightCol * TILE - entity.w;
+          entity.vx = 0;
+          break;
         }
       }
-
-      if (isWalkable(cubeNextX, cubeNextY)) {
-        state.cube.x = cubeNextX;
-        state.cube.y = cubeNextY;
-        state.player.x = targetX;
-        state.player.y = targetY;
-        checkWin();
+    } else if (entity.vx < 0) {
+      for (let r = topRow; r <= bottomRow; r++) {
+        if (isTileSolid(leftCol, r)) {
+          entity.x = (leftCol + 1) * TILE;
+          entity.vx = 0;
+          break;
+        }
       }
+    }
+
+    // Vertical movement & collision
+    entity.y += entity.vy * dt;
+    entity.onGround = false;
+    const leftColV = Math.floor(entity.x / TILE);
+    const rightColV = Math.floor((entity.x + entity.w - 0.001) / TILE);
+    const topRowV = Math.floor(entity.y / TILE);
+    const bottomRowV = Math.floor((entity.y + entity.h - 0.001) / TILE);
+
+    if (entity.vy > 0) {
+      for (let c = leftColV; c <= rightColV; c++) {
+        if (isTileSolid(c, bottomRowV)) {
+          entity.y = bottomRowV * TILE - entity.h;
+          entity.vy = 0;
+          entity.onGround = true;
+          break;
+        }
+      }
+    } else if (entity.vy < 0) {
+      for (let c = leftColV; c <= rightColV; c++) {
+        if (isTileSolid(c, topRowV)) {
+          entity.y = (topRowV + 1) * TILE;
+          entity.vy = 0;
+          break;
+        }
+      }
+    }
+  }
+
+  function updatePlayer(dt) {
+    const p = state.player;
+    if (p.portalCooldown > 0) p.portalCooldown -= dt;
+
+    const moveLeft = state.keys.has("KeyA") || state.keys.has("ArrowLeft");
+    const moveRight = state.keys.has("KeyD") || state.keys.has("ArrowRight");
+    const inputDir = (moveRight ? 1 : 0) - (moveLeft ? 1 : 0);
+
+    if (inputDir !== 0) {
+      p.facing = inputDir;
+      const accel = p.onGround ? PHYSICS.groundAccel : PHYSICS.airAccel;
+      p.vx += inputDir * accel * dt;
+      if (Math.abs(p.vx) > PHYSICS.moveSpeed) {
+        p.vx = inputDir * PHYSICS.moveSpeed;
+      }
+    } else {
+      const decel = p.onGround ? PHYSICS.groundDecel : PHYSICS.airDecel;
+      if (Math.abs(p.vx) <= decel * dt) {
+        p.vx = 0;
+      } else {
+        p.vx -= Math.sign(p.vx) * decel * dt;
+      }
+    }
+
+    // Coyote time & jump buffer
+    if (p.onGround) {
+      p.coyoteTimer = PHYSICS.coyoteTime;
+    } else {
+      p.coyoteTimer = Math.max(0, p.coyoteTimer - dt);
+    }
+
+    if (p.jumpBufferTimer > 0) {
+      p.jumpBufferTimer = Math.max(0, p.jumpBufferTimer - dt);
+    }
+
+    if (p.jumpBufferTimer > 0 && p.coyoteTimer > 0) {
+      p.vy = PHYSICS.jumpVel;
+      p.onGround = false;
+      p.coyoteTimer = 0;
+      p.jumpBufferTimer = 0;
+    }
+
+    // Apply gravity
+    p.vy = Math.min(PHYSICS.maxFall, p.vy + PHYSICS.gravity * dt);
+
+    moveAndCollide(p, dt);
+
+    // Run cycle animation
+    if (p.onGround && Math.abs(p.vx) > 20) {
+      p.runCycle += dt * (Math.abs(p.vx) / 22);
+    } else {
+      p.runCycle = 0;
+    }
+
+    // Push companion cube if colliding horizontally
+    if (state.cube && rectOverlap(p, state.cube)) {
+      const pCenter = p.x + p.w / 2;
+      const cCenter = state.cube.x + state.cube.w / 2;
+      if (Math.abs(p.y + p.h - state.cube.y) > 8) {
+        const pushDir = pCenter < cCenter ? 1 : -1;
+        state.cube.vx = pushDir * 140;
+        if (pushDir > 0) {
+          p.x = state.cube.x - p.w;
+        } else {
+          p.x = state.cube.x + state.cube.w;
+        }
+      }
+    }
+
+    // Check plasma hazard pit
+    const centerCol = Math.floor((p.x + p.w / 2) / TILE);
+    const feetRow = Math.floor((p.y + p.h - 2) / TILE);
+    if (
+      centerCol >= 0 &&
+      centerCol < COLS &&
+      feetRow >= 0 &&
+      feetRow < ROWS &&
+      state.grid[feetRow][centerCol] === "X"
+    ) {
+      resetPlayer();
       return;
     }
 
-    if (isWalkable(targetX, targetY)) {
-      state.player.x = targetX;
-      state.player.y = targetY;
-      checkWin();
-    }
-  }
+    // Check portals
+    tryTeleportEntity(p);
 
-  function checkWin() {
-    if (
-      state.player.x === state.exit.col &&
-      state.player.y === state.exit.row &&
-      isButtonActive()
-    ) {
+    // Check exit airlock
+    const exitRect = {
+      x: state.exit.col * TILE + 6,
+      y: state.exit.row * TILE + 4,
+      w: TILE - 12,
+      h: TILE - 4
+    };
+    if (rectOverlap(p, exitRect) && isButtonActive()) {
       state.completed = true;
       const isLast = state.levelIndex === LEVELS.length - 1;
       overlayTitle.textContent = isLast ? "All Chambers Complete!" : "Chamber Complete";
@@ -282,11 +416,61 @@
     }
   }
 
+  function updateCube(dt) {
+    const c = state.cube;
+    if (!c) return;
+    if (c.portalCooldown > 0) c.portalCooldown -= dt;
+
+    c.vy = Math.min(PHYSICS.maxFall, c.vy + PHYSICS.gravity * dt);
+    moveAndCollide(c, dt);
+
+    // Friction on cube
+    if (c.onGround) {
+      c.vx *= 0.72;
+      if (Math.abs(c.vx) < 4) c.vx = 0;
+    }
+
+    tryTeleportEntity(c);
+  }
+
+  function tryTeleportEntity(entity) {
+    if (entity.portalCooldown > 0) return;
+    if (!state.portals.blue || !state.portals.orange) return;
+
+    const pairs = [
+      { entry: state.portals.blue, exit: state.portals.orange },
+      { entry: state.portals.orange, exit: state.portals.blue }
+    ];
+
+    for (const { entry, exit } of pairs) {
+      const triggerRect = {
+        x: entry.col * TILE + entry.nx * 14 - 4,
+        y: entry.row * TILE + entry.ny * 14 - 4,
+        w: TILE + 8,
+        h: TILE + 8
+      };
+
+      if (rectOverlap(entity, triggerRect)) {
+        const destX = (exit.col + exit.nx) * TILE + (TILE - entity.w) / 2;
+        const destY = (exit.row + exit.ny) * TILE + (TILE - entity.h) / 2;
+        if (isTileSolid(exit.col + exit.nx, exit.row + exit.ny)) return;
+
+        entity.x = destX;
+        entity.y = destY;
+        const speed = Math.max(180, Math.hypot(entity.vx, entity.vy));
+        entity.vx = exit.nx * speed;
+        entity.vy = exit.ny !== 0 ? exit.ny * speed : -120;
+        entity.portalCooldown = 0.3;
+        break;
+      }
+    }
+  }
+
   function shootPortal(type) {
     if (state.completed) return;
 
-    const startX = (state.player.x + 0.5) * TILE;
-    const startY = (state.player.y + 0.5) * TILE;
+    const startX = state.player.x + state.player.w / 2;
+    const startY = state.player.y + state.player.h / 2;
     const dx = state.mouse.x - startX;
     const dy = state.mouse.y - startY;
     const len = Math.hypot(dx, dy);
@@ -296,8 +480,8 @@
     const stepY = (dy / len) * 4;
     let rx = startX;
     let ry = startY;
-    let prevCol = state.player.x;
-    let prevRow = state.player.y;
+    let prevCol = Math.floor(startX / TILE);
+    let prevRow = Math.floor(startY / TILE);
 
     for (let i = 0; i < 320; i++) {
       rx += stepX;
@@ -306,11 +490,7 @@
       const row = Math.floor(ry / TILE);
 
       if (col < 0 || col >= COLS || row < 0 || row >= ROWS) break;
-
-      // Active energy barriers block portal shots
-      if (isBarrierActive(col, row)) {
-        break;
-      }
+      if (isBarrierActive(col, row)) break;
 
       if (isWall(col, row)) {
         const tile = state.grid[row][col];
@@ -326,9 +506,7 @@
               ny = stepY > 0 ? -1 : 1;
             }
           }
-          if (!isWalkable(col + nx, row + ny)) {
-            return;
-          }
+          if (isTileSolid(col + nx, row + ny)) return;
           state.portals[type] = { col, row, nx, ny };
           updatePortalUI();
         }
@@ -343,16 +521,15 @@
   // --- 2D Futuristic Science-Lab Rendering ---
 
   function drawLabBackground(t) {
-    // Deep futuristic lab gradient
     const bgGrad = ctx.createLinearGradient(0, 0, 0, canvas.height);
     bgGrad.addColorStop(0, "#070c18");
-    bgGrad.addColorStop(0.5, "#0b1426");
+    bgGrad.addColorStop(0.55, "#0b1426");
     bgGrad.addColorStop(1, "#08101e");
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     // Subtle holographic blueprint grid
-    ctx.strokeStyle = "rgba(0, 229, 255, 0.04)";
+    ctx.strokeStyle = "rgba(0, 229, 255, 0.045)";
     ctx.lineWidth = 1;
     for (let x = 0; x <= canvas.width; x += TILE) {
       ctx.beginPath();
@@ -367,7 +544,7 @@
       ctx.stroke();
     }
 
-    // Distant lab observation pods / containment cylinders along top & bottom backdrop
+    // Distant lab observation pods / containment cylinders
     const podPositions = [110, 260, 540, 690];
     podPositions.forEach((px, idx) => {
       const py = 56;
@@ -377,12 +554,10 @@
       ctx.fillRect(px - 18, py, 36, 72);
       ctx.strokeRect(px - 18, py, 36, 72);
 
-      // Animated fluid/energy level inside lab tank
       const wave = Math.sin(t * 2 + idx) * 4;
       ctx.fillStyle = idx % 2 === 0 ? "rgba(0, 229, 255, 0.1)" : "rgba(168, 85, 247, 0.1)";
       ctx.fillRect(px - 15, py + 24 + wave, 30, 44 - wave);
 
-      // Blinking telemetry LED
       ctx.fillStyle = Math.sin(t * 3 + idx * 1.7) > 0 ? "#10b981" : "#334155";
       ctx.beginPath();
       ctx.arc(px, py - 8, 2.5, 0, Math.PI * 2);
@@ -410,70 +585,54 @@
         const y = r * TILE;
         const tile = state.grid[r][c];
 
-        if (tile === ".") {
-          // Metallic lab floor plating
-          ctx.fillStyle = (r + c) % 2 === 0 ? "rgba(17, 26, 46, 0.88)" : "rgba(22, 33, 56, 0.88)";
-          ctx.fillRect(x, y, TILE, TILE);
-          ctx.strokeStyle = "rgba(56, 189, 248, 0.08)";
-          ctx.strokeRect(x + 0.5, y + 0.5, TILE - 1, TILE - 1);
-        } else if (tile === "=") {
-          // Abyss under platform
-          ctx.fillStyle = "#040811";
-          ctx.fillRect(x, y, TILE, TILE);
+        if (tile === "=") {
+          // Hover Tech Platform
+          ctx.fillStyle = "rgba(0, 229, 255, 0.14)";
+          ctx.fillRect(x + 2, y + 6, TILE - 4, 14);
 
-          // Hover Tech Platform with 2D depth and cyan trim
-          ctx.fillStyle = "rgba(0, 229, 255, 0.16)";
-          ctx.fillRect(x + 2, y + 5, TILE - 4, TILE - 6);
-
-          const platGrad = ctx.createLinearGradient(x, y, x, y + TILE);
-          platGrad.addColorStop(0, "#334155");
+          const platGrad = ctx.createLinearGradient(x, y, x, y + 16);
+          platGrad.addColorStop(0, "#475569");
           platGrad.addColorStop(1, "#1e293b");
           ctx.fillStyle = platGrad;
-          ctx.fillRect(x + 2, y + 2, TILE - 4, TILE - 8);
+          ctx.fillRect(x, y, TILE, 14);
 
-          // Glowing cyan platform rail
           ctx.fillStyle = "#00e5ff";
-          ctx.fillRect(x + 4, y + TILE - 8, TILE - 8, 2.5);
+          ctx.fillRect(x + 2, y + 11, TILE - 4, 2.5);
           ctx.strokeStyle = "#64748b";
-          ctx.strokeRect(x + 2.5, y + 2.5, TILE - 5, TILE - 9);
+          ctx.strokeRect(x + 0.5, y + 0.5, TILE - 1, 13);
         } else if (tile === "X") {
-          // Glowing plasma/abyss pit
+          // Plasma hazard pit
           ctx.fillStyle = "#05070e";
           ctx.fillRect(x, y, TILE, TILE);
 
-          const pulse = 0.12 + 0.08 * Math.sin(t * 3 + c * 0.6 + r * 0.4);
+          const pulse = 0.25 + 0.15 * Math.sin(t * 4 + c * 0.6);
           ctx.fillStyle = `rgba(244, 63, 94, ${pulse})`;
-          ctx.fillRect(x + 2, y + 2, TILE - 4, TILE - 4);
+          ctx.fillRect(x, y + 10, TILE, TILE - 10);
 
-          // Energy grid lines inside pit
-          ctx.strokeStyle = "rgba(244, 63, 94, 0.25)";
+          ctx.strokeStyle = "rgba(251, 113, 133, 0.6)";
           ctx.beginPath();
-          ctx.moveTo(x + 6, y + TILE / 2);
-          ctx.lineTo(x + TILE - 6, y + TILE / 2);
+          ctx.moveTo(x, y + 12 + Math.sin(t * 5 + c) * 2);
+          ctx.lineTo(x + TILE, y + 12 + Math.cos(t * 5 + c) * 2);
           ctx.stroke();
         } else if (tile === "#") {
-          // Reinforced dark steel lab wall with 2D bevel
           const wallGrad = ctx.createLinearGradient(x, y, x + TILE, y + TILE);
           wallGrad.addColorStop(0, "#273449");
           wallGrad.addColorStop(1, "#151e2e");
           ctx.fillStyle = wallGrad;
           ctx.fillRect(x, y, TILE, TILE);
 
-          // Top/Left highlight & Bottom/Right shadow
           ctx.fillStyle = "rgba(148, 163, 184, 0.18)";
           ctx.fillRect(x, y, TILE, 3);
           ctx.fillRect(x, y, 3, TILE);
           ctx.fillStyle = "rgba(2, 6, 23, 0.5)";
           ctx.fillRect(x, y + TILE - 3, TILE, 3);
 
-          // Corner rivets
           ctx.fillStyle = "#475569";
           ctx.fillRect(x + 5, y + 5, 3, 3);
           ctx.fillRect(x + TILE - 8, y + 5, 3, 3);
           ctx.fillRect(x + 5, y + TILE - 8, 3, 3);
           ctx.fillRect(x + TILE - 8, y + TILE - 8, 3, 3);
         } else if (tile === "W") {
-          // Portalable luminous ceramic Aperture panel
           const cerGrad = ctx.createLinearGradient(x, y, x + TILE, y + TILE);
           cerGrad.addColorStop(0, "#f8fafc");
           cerGrad.addColorStop(1, "#cbd5e1");
@@ -482,68 +641,39 @@
 
           ctx.strokeStyle = "#94a3b8";
           ctx.strokeRect(x + 0.5, y + 0.5, TILE - 1, TILE - 1);
-
-          // Subtle inner panel seam
           ctx.strokeStyle = "rgba(0, 229, 255, 0.35)";
           ctx.strokeRect(x + 5, y + 5, TILE - 10, TILE - 10);
         } else if (tile === "D") {
-          // Floor underneath barrier
-          ctx.fillStyle = "rgba(17, 26, 46, 0.9)";
-          ctx.fillRect(x, y, TILE, TILE);
-
           if (!active) {
-            // Active Laser Barrier
             ctx.save();
             ctx.shadowColor = "#f43f5e";
             ctx.shadowBlur = 12;
             ctx.fillStyle = "rgba(244, 63, 94, 0.22)";
-            ctx.fillRect(x + 2, y + 2, TILE - 4, TILE - 4);
+            ctx.fillRect(x + 12, y, 16, TILE);
 
             const flicker = 0.7 + 0.3 * Math.sin(t * 14 + c + r);
             ctx.strokeStyle = `rgba(251, 113, 133, ${flicker})`;
             ctx.lineWidth = 2.5;
-            for (let i = 10; i <= 30; i += 10) {
+            for (let lx = 15; lx <= 25; lx += 5) {
               ctx.beginPath();
-              ctx.moveTo(x + 4, y + i);
-              ctx.lineTo(x + TILE - 4, y + i);
+              ctx.moveTo(x + lx, y);
+              ctx.lineTo(x + lx, y + TILE);
               ctx.stroke();
             }
             ctx.restore();
           } else {
-            // Deactivated barrier pad
-            ctx.strokeStyle = "rgba(16, 185, 129, 0.35)";
+            ctx.strokeStyle = "rgba(16, 185, 129, 0.3)";
             ctx.setLineDash([4, 4]);
-            ctx.strokeRect(x + 6, y + 6, TILE - 12, TILE - 12);
+            ctx.strokeRect(x + 14, y + 2, 12, TILE - 4);
             ctx.setLineDash([]);
           }
 
-          // Emitter pylons on edges
           ctx.fillStyle = active ? "#10b981" : "#f43f5e";
-          ctx.fillRect(x + 2, y + 2, 5, 5);
-          ctx.fillRect(x + TILE - 7, y + TILE - 7, 5, 5);
+          ctx.fillRect(x + 14, y, 12, 4);
+          ctx.fillRect(x + 14, y + TILE - 4, 12, 4);
         }
       }
     }
-  }
-
-  function drawCircuitLink() {
-    if (!state.button) return;
-    const active = isButtonActive();
-    const bx = (state.button.x + 0.5) * TILE;
-    const by = (state.button.y + 0.5) * TILE;
-    const ex = (state.exit.col + 0.5) * TILE;
-    const ey = (state.exit.row + 0.5) * TILE;
-
-    ctx.save();
-    ctx.strokeStyle = active ? "rgba(16, 185, 129, 0.45)" : "rgba(244, 63, 94, 0.28)";
-    ctx.lineWidth = 2;
-    ctx.setLineDash([6, 6]);
-    ctx.beginPath();
-    ctx.moveTo(bx, by);
-    ctx.lineTo(ex, by);
-    ctx.lineTo(ex, ey);
-    ctx.stroke();
-    ctx.restore();
   }
 
   function drawEntities(t) {
@@ -551,20 +681,15 @@
 
     // Floor Pressure Button
     if (state.button) {
-      const bx = state.button.x * TILE + TILE / 2;
-      const by = state.button.y * TILE + TILE / 2;
+      const bx = state.button.col * TILE + 4;
+      const by = state.button.row * TILE + TILE - 8;
       ctx.save();
       ctx.shadowColor = active ? "#10b981" : "#f43f5e";
-      ctx.shadowBlur = 12;
+      ctx.shadowBlur = 10;
       ctx.fillStyle = "#1e293b";
-      ctx.beginPath();
-      ctx.arc(bx, by, TILE * 0.36, 0, Math.PI * 2);
-      ctx.fill();
-
+      ctx.fillRect(bx, by, TILE - 8, 8);
       ctx.fillStyle = active ? "#10b981" : "#f43f5e";
-      ctx.beginPath();
-      ctx.arc(bx, by, TILE * 0.24, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillRect(bx + 4, by - (active ? 1 : 4), TILE - 16, active ? 3 : 5);
       ctx.restore();
     }
 
@@ -575,22 +700,20 @@
     ctx.shadowColor = active ? "#10b981" : "#f43f5e";
     ctx.shadowBlur = 14;
     ctx.fillStyle = active ? "rgba(16, 185, 129, 0.2)" : "rgba(244, 63, 94, 0.16)";
-    ctx.fillRect(ex + 4, ey + 4, TILE - 8, TILE - 8);
+    ctx.fillRect(ex + 5, ey + 2, TILE - 10, TILE - 2);
     ctx.strokeStyle = active ? "#10b981" : "#f43f5e";
     ctx.lineWidth = 2.5;
-    ctx.strokeRect(ex + 4, ey + 4, TILE - 8, TILE - 8);
-
-    // Inner airlock chevrons
+    ctx.strokeRect(ex + 5, ey + 2, TILE - 10, TILE - 2);
     ctx.beginPath();
-    ctx.arc(ex + TILE / 2, ey + TILE / 2, 7, 0, Math.PI * 2);
+    ctx.arc(ex + TILE / 2, ey + TILE / 2, 6, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
 
     // Animated Portals
     for (const [color, portal] of Object.entries(state.portals)) {
       if (!portal) continue;
-      const px = portal.col * TILE + TILE / 2 + portal.nx * (TILE * 0.36);
-      const py = portal.row * TILE + TILE / 2 + portal.ny * (TILE * 0.36);
+      const px = portal.col * TILE + TILE / 2 + portal.nx * (TILE * 0.42);
+      const py = portal.row * TILE + TILE / 2 + portal.ny * (TILE * 0.42);
       const pulse = 1 + 0.12 * Math.sin(t * 7);
       const hex = color === "blue" ? "#00e5ff" : "#ff7b00";
 
@@ -600,85 +723,104 @@
       ctx.fillStyle = hex;
       ctx.beginPath();
       if (portal.nx !== 0) {
-        ctx.ellipse(px, py, 5 * pulse, TILE * 0.38 * pulse, 0, 0, Math.PI * 2);
+        ctx.ellipse(px, py, 5 * pulse, TILE * 0.42 * pulse, 0, 0, Math.PI * 2);
       } else {
-        ctx.ellipse(px, py, TILE * 0.38 * pulse, 5 * pulse, 0, 0, Math.PI * 2);
+        ctx.ellipse(px, py, TILE * 0.42 * pulse, 5 * pulse, 0, 0, Math.PI * 2);
       }
       ctx.fill();
 
       ctx.fillStyle = "#ffffff";
       ctx.beginPath();
       if (portal.nx !== 0) {
-        ctx.ellipse(px, py, 2, TILE * 0.22, 0, 0, Math.PI * 2);
+        ctx.ellipse(px, py, 2, TILE * 0.24, 0, 0, Math.PI * 2);
       } else {
-        ctx.ellipse(px, py, TILE * 0.22, 2, 0, 0, Math.PI * 2);
+        ctx.ellipse(px, py, TILE * 0.24, 2, 0, 0, Math.PI * 2);
       }
       ctx.fill();
       ctx.restore();
     }
 
-    // Weighted Companion Cube
+    // Companion Cube
     if (state.cube) {
-      const cx = state.cube.x * TILE + 6;
-      const cy = state.cube.y * TILE + 6;
-      const size = TILE - 12;
-
+      const c = state.cube;
       ctx.save();
       ctx.fillStyle = "#cbd5e1";
-      ctx.fillRect(cx, cy, size, size);
+      ctx.fillRect(c.x, c.y, c.w, c.h);
       ctx.strokeStyle = "#475569";
       ctx.lineWidth = 2;
-      ctx.strokeRect(cx, cy, size, size);
+      ctx.strokeRect(c.x, c.y, c.w, c.h);
 
-      // Glowing core emblem
       ctx.fillStyle = "#ff7b00";
       ctx.shadowColor = "#ff7b00";
       ctx.shadowBlur = 8;
       ctx.beginPath();
-      ctx.arc(cx + size / 2, cy + size / 2, 5, 0, Math.PI * 2);
+      ctx.arc(c.x + c.w / 2, c.y + c.h / 2, 5, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
 
     // Laser Sight Aim Line
-    const pCenterX = (state.player.x + 0.5) * TILE;
-    const pCenterY = (state.player.y + 0.5) * TILE;
+    const p = state.player;
+    const pCenterX = p.x + p.w / 2;
+    const pCenterY = p.y + p.h / 2;
     ctx.save();
     ctx.setLineDash([4, 6]);
-    ctx.strokeStyle = "rgba(0, 229, 255, 0.28)";
+    ctx.strokeStyle = "rgba(0, 229, 255, 0.26)";
     ctx.beginPath();
     ctx.moveTo(pCenterX, pCenterY);
     ctx.lineTo(state.mouse.x, state.mouse.y);
     ctx.stroke();
     ctx.restore();
 
-    // Futuristic Test-Subject Bot
-    const hover = Math.sin(t * 5) * 1.5;
+    // Playable Futuristic Character (Test-Subject Bot)
+    drawPlayer(p, t);
+  }
+
+  function drawPlayer(p, t) {
     ctx.save();
-    ctx.shadowColor = "#00e5ff";
-    ctx.shadowBlur = 12;
+    const cx = p.x + p.w / 2;
+    const legSwing = p.onGround ? Math.sin(p.runCycle) * 4 : 3;
 
-    // Outer chassis
-    ctx.fillStyle = "#0f172a";
+    // Jump jetpack / thruster glow when airborne
+    if (!p.onGround) {
+      ctx.fillStyle = "rgba(0, 229, 255, 0.7)";
+      ctx.beginPath();
+      ctx.moveTo(cx - 5, p.y + p.h - 2);
+      ctx.lineTo(cx + 5, p.y + p.h - 2);
+      ctx.lineTo(cx, p.y + p.h + 8 + Math.sin(t * 30) * 3);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Legs
+    ctx.strokeStyle = "#94a3b8";
+    ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.arc(pCenterX, pCenterY + hover, TILE * 0.34, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = "#00e5ff";
-    ctx.lineWidth = 2.5;
+    ctx.moveTo(cx - 4, p.y + p.h - 8);
+    ctx.lineTo(cx - 4 - legSwing, p.y + p.h);
+    ctx.moveTo(cx + 4, p.y + p.h - 8);
+    ctx.lineTo(cx + 4 + legSwing, p.y + p.h);
     ctx.stroke();
 
-    // Directional glowing visor
-    ctx.fillStyle = "#00e5ff";
+    // Torso / Suit
+    ctx.shadowColor = "#00e5ff";
+    ctx.shadowBlur = 10;
+    ctx.fillStyle = "#1e293b";
+    ctx.strokeStyle = "#00e5ff";
+    ctx.lineWidth = 2;
+    ctx.fillRect(p.x + 2, p.y + 10, p.w - 4, p.h - 16);
+    ctx.strokeRect(p.x + 2, p.y + 10, p.w - 4, p.h - 16);
+
+    // Helmet / Head
+    ctx.fillStyle = "#0f172a";
     ctx.beginPath();
-    ctx.arc(
-      pCenterX + state.player.dirX * 5,
-      pCenterY + hover + state.player.dirY * 5,
-      4.5,
-      0,
-      Math.PI * 2
-    );
+    ctx.arc(cx, p.y + 8, 9, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
+
+    // Glowing Visor facing movement direction
+    ctx.fillStyle = "#00e5ff";
+    ctx.fillRect(cx + (p.facing > 0 ? 1 : -7), p.y + 5, 6, 4);
     ctx.restore();
   }
 
@@ -692,40 +834,28 @@
     }
   }
 
-  function handleHeldMovement(dt) {
-    if (state.moveCooldown > 0) {
-      state.moveCooldown -= dt;
-      return;
-    }
-    let dx = 0;
-    let dy = 0;
-    if (state.keys.has("KeyW") || state.keys.has("ArrowUp")) dy = -1;
-    else if (state.keys.has("KeyS") || state.keys.has("ArrowDown")) dy = 1;
-    else if (state.keys.has("KeyA") || state.keys.has("ArrowLeft")) dx = -1;
-    else if (state.keys.has("KeyD") || state.keys.has("ArrowRight")) dx = 1;
-
-    if (dx !== 0 || dy !== 0) {
-      tryMove(dx, dy);
-      state.moveCooldown = 0.14;
-    }
-  }
-
   let lastTime = performance.now();
   function loop(now) {
-    const dt = (now - lastTime) / 1000;
+    const dt = Math.min(0.033, (now - lastTime) / 1000);
     lastTime = now;
     state.time += dt;
 
-    handleHeldMovement(dt);
+    if (!state.completed) {
+      updatePlayer(dt);
+      updateCube(dt);
+    }
     updateParticles(dt);
 
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     drawLabBackground(state.time);
     drawGrid(state.time);
-    drawCircuitLink();
     drawEntities(state.time);
 
     requestAnimationFrame(loop);
+  }
+
+  function isJumpKey(code) {
+    return code === "Space" || code === "KeyW" || code === "ArrowUp";
   }
 
   window.addEventListener("keydown", (e) => {
@@ -736,12 +866,18 @@
       loadLevel(state.levelIndex);
       return;
     }
+    if (isJumpKey(e.code) && !state.keys.has(e.code)) {
+      state.player.jumpBufferTimer = PHYSICS.jumpBufferTime;
+    }
     state.keys.add(e.code);
   });
 
   window.addEventListener("keyup", (e) => {
     state.keys.delete(e.code);
-    state.moveCooldown = 0;
+    // Variable jump height: releasing jump early cuts upward velocity
+    if (isJumpKey(e.code) && state.player.vy < 0) {
+      state.player.vy *= PHYSICS.jumpCutMultiplier;
+    }
   });
 
   canvas.addEventListener("mousemove", (e) => {
