@@ -17,7 +17,7 @@
   const COLS = 20; // 800 / 40
   const ROWS = 14; // 560 / 40
 
-  // Physics constants tuned for crisp, responsive 2D platforming
+  // Physics constants tuned for smooth, responsive 2D platforming
   const PHYSICS = {
     gravity: 1350,
     maxFall: 680,
@@ -37,15 +37,16 @@
   // 'W' = Portalable ceramic wall (solid, accepts portals)
   // '.' = Open lab air
   // '=' = Hover tech platform (solid walkable bridge)
-  // 'X' = Plasma hazard pit (resets player on touch)
+  // 'X' = Plasma hazard pit (respawns character on touch)
   // 'D' = Energy barrier (solid & blocks portals until button is pressed)
-  // 'P' = Player spawn
+  // '1' = Cyan Bot spawn (A/D + W)
+  // '2' = Orange Bot spawn (Left/Right + Up)
   // 'E' = Exit airlock
   // 'B' = Floor pressure button
-  // 'C' = Weighted companion cube (pushable, affected by gravity)
+  // 'C' = Weighted companion cube
   const LEVELS = [
     {
-      name: "Chamber 01 — Lab Entry",
+      name: "Chamber 01 — Dual Entry",
       map: [
         "####################",
         "#..................#",
@@ -58,13 +59,13 @@
         "#...==.............#",
         "#............==....#",
         "#..................#",
-        "#P...............E.#",
+        "#1.2.............E.#",
         "#####XXXXXXXXXX#####",
         "####################"
       ]
     },
     {
-      name: "Chamber 02 — Laser Barrier",
+      name: "Chamber 02 — Co-op Barrier",
       map: [
         "####################",
         "#..................#",
@@ -77,7 +78,7 @@
         "#................W.#",
         "#..............D.W.#",
         "#..............D...#",
-        "#P..C....B.....D.E.#",
+        "#1.2.C...B.....D.E.#",
         "####################",
         "####################"
       ]
@@ -96,7 +97,7 @@
         "#..W...====....D...#",
         "#..W...........D...#",
         "#..............D...#",
-        "#P..C....B.....D.E.#",
+        "#1.2.C...B.....D.E.#",
         "######XXXXXXXX######",
         "####################"
       ]
@@ -113,15 +114,17 @@
     color: Math.random() > 0.5 ? "#00e5ff" : "#a855f7"
   }));
 
-  const state = {
-    levelIndex: 0,
-    grid: [],
-    spawn: { x: 40, y: 440 },
-    player: {
+  function createCharacter(id, name, color, w, h, controls) {
+    return {
+      id,
+      name,
+      color,
+      w,
+      h,
+      controls,
+      spawn: { x: 40, y: 440 },
       x: 40,
       y: 440,
-      w: 24,
-      h: 32,
       vx: 0,
       vy: 0,
       facing: 1,
@@ -129,8 +132,27 @@
       coyoteTimer: 0,
       jumpBufferTimer: 0,
       portalCooldown: 0,
-      runCycle: 0
-    },
+      runCycle: 0,
+      atExit: false
+    };
+  }
+
+  const state = {
+    levelIndex: 0,
+    grid: [],
+    characters: [
+      createCharacter("cyan", "Cyan Bot", "#00e5ff", 24, 30, {
+        left: "KeyA",
+        right: "KeyD",
+        jump: "KeyW"
+      }),
+      createCharacter("orange", "Orange Bot", "#ff7b00", 22, 36, {
+        left: "ArrowLeft",
+        right: "ArrowRight",
+        jump: "ArrowUp"
+      })
+    ],
+    activeShooterIndex: 0,
     cube: null,
     button: null,
     exit: { col: 0, row: 0 },
@@ -144,6 +166,20 @@
     time: 0
   };
 
+  function resetCharacter(char) {
+    char.x = char.spawn.x;
+    char.y = char.spawn.y;
+    char.vx = 0;
+    char.vy = 0;
+    char.facing = 1;
+    char.onGround = false;
+    char.coyoteTimer = 0;
+    char.jumpBufferTimer = 0;
+    char.portalCooldown = 0;
+    char.runCycle = 0;
+    char.atExit = false;
+  }
+
   function loadLevel(index) {
     state.levelIndex = (index + LEVELS.length) % LEVELS.length;
     const level = LEVELS[state.levelIndex];
@@ -153,6 +189,7 @@
     state.portals.blue = null;
     state.portals.orange = null;
     state.completed = false;
+    state.activeShooterIndex = 0;
     overlay.classList.add("hidden");
 
     for (let r = 0; r < ROWS; r++) {
@@ -160,12 +197,21 @@
       const line = level.map[r];
       for (let c = 0; c < COLS; c++) {
         const ch = line[c] || "#";
-        if (ch === "P") {
-          state.spawn = {
-            x: c * TILE + (TILE - state.player.w) / 2,
-            y: r * TILE + (TILE - state.player.h)
+        if (ch === "1") {
+          const char = state.characters[0];
+          char.spawn = {
+            x: c * TILE + (TILE - char.w) / 2,
+            y: r * TILE + (TILE - char.h)
           };
-          resetPlayer();
+          resetCharacter(char);
+          row.push(".");
+        } else if (ch === "2") {
+          const char = state.characters[1];
+          char.spawn = {
+            x: c * TILE + (TILE - char.w) / 2,
+            y: r * TILE + (TILE - char.h)
+          };
+          resetCharacter(char);
           row.push(".");
         } else if (ch === "C") {
           state.cube = {
@@ -196,18 +242,6 @@
     updatePortalUI();
   }
 
-  function resetPlayer() {
-    state.player.x = state.spawn.x;
-    state.player.y = state.spawn.y;
-    state.player.vx = 0;
-    state.player.vy = 0;
-    state.player.facing = 1;
-    state.player.onGround = false;
-    state.player.coyoteTimer = 0;
-    state.player.jumpBufferTimer = 0;
-    state.player.portalCooldown = 0;
-  }
-
   function updatePortalUI() {
     blueStatus.textContent = state.portals.blue
       ? `Blue: (${state.portals.blue.col}, ${state.portals.blue.row})`
@@ -235,7 +269,7 @@
       h: 12
     };
     if (state.cube && rectOverlap(state.cube, btnRect)) return true;
-    return rectOverlap(state.player, btnRect);
+    return state.characters.some((char) => rectOverlap(char, btnRect));
   }
 
   function isTileSolid(col, row) {
@@ -311,78 +345,75 @@
     }
   }
 
-  function updatePlayer(dt) {
-    const p = state.player;
-    if (p.portalCooldown > 0) p.portalCooldown -= dt;
+  function updateCharacter(char, index, dt) {
+    if (char.portalCooldown > 0) char.portalCooldown -= dt;
 
-    const moveLeft = state.keys.has("KeyA") || state.keys.has("ArrowLeft");
-    const moveRight = state.keys.has("KeyD") || state.keys.has("ArrowRight");
+    const moveLeft = state.keys.has(char.controls.left);
+    const moveRight = state.keys.has(char.controls.right);
     const inputDir = (moveRight ? 1 : 0) - (moveLeft ? 1 : 0);
 
     if (inputDir !== 0) {
-      p.facing = inputDir;
-      const accel = p.onGround ? PHYSICS.groundAccel : PHYSICS.airAccel;
-      p.vx += inputDir * accel * dt;
-      if (Math.abs(p.vx) > PHYSICS.moveSpeed) {
-        p.vx = inputDir * PHYSICS.moveSpeed;
+      state.activeShooterIndex = index;
+      char.facing = inputDir;
+      const accel = char.onGround ? PHYSICS.groundAccel : PHYSICS.airAccel;
+      char.vx += inputDir * accel * dt;
+      if (Math.abs(char.vx) > PHYSICS.moveSpeed) {
+        char.vx = inputDir * PHYSICS.moveSpeed;
       }
     } else {
-      const decel = p.onGround ? PHYSICS.groundDecel : PHYSICS.airDecel;
-      if (Math.abs(p.vx) <= decel * dt) {
-        p.vx = 0;
+      const decel = char.onGround ? PHYSICS.groundDecel : PHYSICS.airDecel;
+      if (Math.abs(char.vx) <= decel * dt) {
+        char.vx = 0;
       } else {
-        p.vx -= Math.sign(p.vx) * decel * dt;
+        char.vx -= Math.sign(char.vx) * decel * dt;
       }
     }
 
     // Coyote time & jump buffer
-    if (p.onGround) {
-      p.coyoteTimer = PHYSICS.coyoteTime;
+    if (char.onGround) {
+      char.coyoteTimer = PHYSICS.coyoteTime;
     } else {
-      p.coyoteTimer = Math.max(0, p.coyoteTimer - dt);
+      char.coyoteTimer = Math.max(0, char.coyoteTimer - dt);
     }
 
-    if (p.jumpBufferTimer > 0) {
-      p.jumpBufferTimer = Math.max(0, p.jumpBufferTimer - dt);
+    if (char.jumpBufferTimer > 0) {
+      char.jumpBufferTimer = Math.max(0, char.jumpBufferTimer - dt);
     }
 
-    if (p.jumpBufferTimer > 0 && p.coyoteTimer > 0) {
-      p.vy = PHYSICS.jumpVel;
-      p.onGround = false;
-      p.coyoteTimer = 0;
-      p.jumpBufferTimer = 0;
+    if (char.jumpBufferTimer > 0 && char.coyoteTimer > 0) {
+      char.vy = PHYSICS.jumpVel;
+      char.onGround = false;
+      char.coyoteTimer = 0;
+      char.jumpBufferTimer = 0;
     }
 
-    // Apply gravity
-    p.vy = Math.min(PHYSICS.maxFall, p.vy + PHYSICS.gravity * dt);
+    char.vy = Math.min(PHYSICS.maxFall, char.vy + PHYSICS.gravity * dt);
+    moveAndCollide(char, dt);
 
-    moveAndCollide(p, dt);
-
-    // Run cycle animation
-    if (p.onGround && Math.abs(p.vx) > 20) {
-      p.runCycle += dt * (Math.abs(p.vx) / 22);
+    if (char.onGround && Math.abs(char.vx) > 20) {
+      char.runCycle += dt * (Math.abs(char.vx) / 22);
     } else {
-      p.runCycle = 0;
+      char.runCycle = 0;
     }
 
     // Push companion cube if colliding horizontally
-    if (state.cube && rectOverlap(p, state.cube)) {
-      const pCenter = p.x + p.w / 2;
+    if (state.cube && rectOverlap(char, state.cube)) {
+      const pCenter = char.x + char.w / 2;
       const cCenter = state.cube.x + state.cube.w / 2;
-      if (Math.abs(p.y + p.h - state.cube.y) > 8) {
+      if (Math.abs(char.y + char.h - state.cube.y) > 8) {
         const pushDir = pCenter < cCenter ? 1 : -1;
         state.cube.vx = pushDir * 140;
         if (pushDir > 0) {
-          p.x = state.cube.x - p.w;
+          char.x = state.cube.x - char.w;
         } else {
-          p.x = state.cube.x + state.cube.w;
+          char.x = state.cube.x + state.cube.w;
         }
       }
     }
 
     // Check plasma hazard pit
-    const centerCol = Math.floor((p.x + p.w / 2) / TILE);
-    const feetRow = Math.floor((p.y + p.h - 2) / TILE);
+    const centerCol = Math.floor((char.x + char.w / 2) / TILE);
+    const feetRow = Math.floor((char.y + char.h - 2) / TILE);
     if (
       centerCol >= 0 &&
       centerCol < COLS &&
@@ -390,27 +421,30 @@
       feetRow < ROWS &&
       state.grid[feetRow][centerCol] === "X"
     ) {
-      resetPlayer();
+      resetCharacter(char);
       return;
     }
 
-    // Check portals
-    tryTeleportEntity(p);
+    tryTeleportEntity(char);
 
-    // Check exit airlock
+    // Check if character is at the exit airlock
     const exitRect = {
       x: state.exit.col * TILE + 6,
       y: state.exit.row * TILE + 4,
       w: TILE - 12,
       h: TILE - 4
     };
-    if (rectOverlap(p, exitRect) && isButtonActive()) {
+    char.atExit = rectOverlap(char, exitRect) && isButtonActive();
+  }
+
+  function checkChamberComplete() {
+    if (state.characters.every((char) => char.atExit)) {
       state.completed = true;
       const isLast = state.levelIndex === LEVELS.length - 1;
       overlayTitle.textContent = isLast ? "All Chambers Complete!" : "Chamber Complete";
       overlaySubtitle.textContent = isLast
-        ? "All futuristic test chambers cleared."
-        : "Proceeding to the next test chamber.";
+        ? "Both bots cleared all futuristic test chambers."
+        : "Both bots reached the airlock. Proceeding to the next chamber.";
       btnOverlayAction.textContent = isLast ? "Play Again" : "Next Chamber";
       overlay.classList.remove("hidden");
     }
@@ -424,7 +458,6 @@
     c.vy = Math.min(PHYSICS.maxFall, c.vy + PHYSICS.gravity * dt);
     moveAndCollide(c, dt);
 
-    // Friction on cube
     if (c.onGround) {
       c.vx *= 0.72;
       if (Math.abs(c.vx) < 4) c.vx = 0;
@@ -469,8 +502,9 @@
   function shootPortal(type) {
     if (state.completed) return;
 
-    const startX = state.player.x + state.player.w / 2;
-    const startY = state.player.y + state.player.h / 2;
+    const shooter = state.characters[state.activeShooterIndex];
+    const startX = shooter.x + shooter.w / 2;
+    const startY = shooter.y + shooter.h / 2;
     const dx = state.mouse.x - startX;
     const dy = state.mouse.y - startY;
     const len = Math.hypot(dx, dy);
@@ -528,7 +562,6 @@
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    // Subtle holographic blueprint grid
     ctx.strokeStyle = "rgba(0, 229, 255, 0.045)";
     ctx.lineWidth = 1;
     for (let x = 0; x <= canvas.width; x += TILE) {
@@ -544,7 +577,6 @@
       ctx.stroke();
     }
 
-    // Distant lab observation pods / containment cylinders
     const podPositions = [110, 260, 540, 690];
     podPositions.forEach((px, idx) => {
       const py = 56;
@@ -565,7 +597,6 @@
       ctx.restore();
     });
 
-    // Floating ambient lab particles
     for (const p of particles) {
       ctx.globalAlpha = p.alpha;
       ctx.fillStyle = p.color;
@@ -586,7 +617,6 @@
         const tile = state.grid[r][c];
 
         if (tile === "=") {
-          // Hover Tech Platform
           ctx.fillStyle = "rgba(0, 229, 255, 0.14)";
           ctx.fillRect(x + 2, y + 6, TILE - 4, 14);
 
@@ -601,7 +631,6 @@
           ctx.strokeStyle = "#64748b";
           ctx.strokeRect(x + 0.5, y + 0.5, TILE - 1, 13);
         } else if (tile === "X") {
-          // Plasma hazard pit
           ctx.fillStyle = "#05070e";
           ctx.fillRect(x, y, TILE, TILE);
 
@@ -696,6 +725,7 @@
     // Exit Airlock Door
     const ex = state.exit.col * TILE;
     const ey = state.exit.row * TILE;
+    const atExitCount = state.characters.filter((c) => c.atExit).length;
     ctx.save();
     ctx.shadowColor = active ? "#10b981" : "#f43f5e";
     ctx.shadowBlur = 14;
@@ -707,6 +737,12 @@
     ctx.beginPath();
     ctx.arc(ex + TILE / 2, ey + TILE / 2, 6, 0, Math.PI * 2);
     ctx.stroke();
+
+    // Exit occupancy counter (e.g. 1/2)
+    ctx.fillStyle = "#e2e8f0";
+    ctx.font = "bold 10px Segoe UI, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(`${atExitCount}/2`, ex + TILE / 2, ey - 4);
     ctx.restore();
 
     // Animated Portals
@@ -759,31 +795,30 @@
       ctx.restore();
     }
 
-    // Laser Sight Aim Line
-    const p = state.player;
-    const pCenterX = p.x + p.w / 2;
-    const pCenterY = p.y + p.h / 2;
+    // Laser Sight Aim Line from active shooter bot
+    const shooter = state.characters[state.activeShooterIndex];
     ctx.save();
     ctx.setLineDash([4, 6]);
-    ctx.strokeStyle = "rgba(0, 229, 255, 0.26)";
+    ctx.strokeStyle = shooter.id === "cyan" ? "rgba(0, 229, 255, 0.28)" : "rgba(255, 123, 0, 0.28)";
     ctx.beginPath();
-    ctx.moveTo(pCenterX, pCenterY);
+    ctx.moveTo(shooter.x + shooter.w / 2, shooter.y + shooter.h / 2);
     ctx.lineTo(state.mouse.x, state.mouse.y);
     ctx.stroke();
     ctx.restore();
 
-    // Playable Futuristic Character (Test-Subject Bot)
-    drawPlayer(p, t);
+    // Draw both distinct playable characters
+    drawCyanBot(state.characters[0], t);
+    drawOrangeBot(state.characters[1], t);
   }
 
-  function drawPlayer(p, t) {
+  // Character 1: Compact rounded Cyan Bot
+  function drawCyanBot(p, t) {
     ctx.save();
     const cx = p.x + p.w / 2;
     const legSwing = p.onGround ? Math.sin(p.runCycle) * 4 : 3;
 
-    // Jump jetpack / thruster glow when airborne
     if (!p.onGround) {
-      ctx.fillStyle = "rgba(0, 229, 255, 0.7)";
+      ctx.fillStyle = "rgba(0, 229, 255, 0.75)";
       ctx.beginPath();
       ctx.moveTo(cx - 5, p.y + p.h - 2);
       ctx.lineTo(cx + 5, p.y + p.h - 2);
@@ -792,7 +827,6 @@
       ctx.fill();
     }
 
-    // Legs
     ctx.strokeStyle = "#94a3b8";
     ctx.lineWidth = 3;
     ctx.beginPath();
@@ -802,7 +836,6 @@
     ctx.lineTo(cx + 4 + legSwing, p.y + p.h);
     ctx.stroke();
 
-    // Torso / Suit
     ctx.shadowColor = "#00e5ff";
     ctx.shadowBlur = 10;
     ctx.fillStyle = "#1e293b";
@@ -811,16 +844,64 @@
     ctx.fillRect(p.x + 2, p.y + 10, p.w - 4, p.h - 16);
     ctx.strokeRect(p.x + 2, p.y + 10, p.w - 4, p.h - 16);
 
-    // Helmet / Head
+    // Rounded helmet
     ctx.fillStyle = "#0f172a";
     ctx.beginPath();
-    ctx.arc(cx, p.y + 8, 9, 0, Math.PI * 2);
+    ctx.arc(cx, p.y + 8, 8.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    // Glowing Visor facing movement direction
+    // Glowing cyan visor
     ctx.fillStyle = "#00e5ff";
     ctx.fillRect(cx + (p.facing > 0 ? 1 : -7), p.y + 5, 6, 4);
+    ctx.restore();
+  }
+
+  // Character 2: Taller, angular Orange Bot
+  function drawOrangeBot(p, t) {
+    ctx.save();
+    const cx = p.x + p.w / 2;
+    const legSwing = p.onGround ? Math.sin(p.runCycle) * 4.5 : 3.5;
+
+    if (!p.onGround) {
+      ctx.fillStyle = "rgba(255, 123, 0, 0.75)";
+      ctx.beginPath();
+      ctx.moveTo(cx - 5, p.y + p.h - 2);
+      ctx.lineTo(cx + 5, p.y + p.h - 2);
+      ctx.lineTo(cx, p.y + p.h + 9 + Math.cos(t * 30) * 3);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.moveTo(cx - 4, p.y + p.h - 10);
+    ctx.lineTo(cx - 4 - legSwing, p.y + p.h);
+    ctx.moveTo(cx + 4, p.y + p.h - 10);
+    ctx.lineTo(cx + 4 + legSwing, p.y + p.h);
+    ctx.stroke();
+
+    ctx.shadowColor = "#ff7b00";
+    ctx.shadowBlur = 10;
+    ctx.fillStyle = "#1c1917";
+    ctx.strokeStyle = "#ff7b00";
+    ctx.lineWidth = 2;
+
+    // Sleek taller torso
+    ctx.fillRect(p.x + 3, p.y + 12, p.w - 6, p.h - 20);
+    ctx.strokeRect(p.x + 3, p.y + 12, p.w - 6, p.h - 20);
+
+    // Angular visor head
+    ctx.fillStyle = "#0c0a09";
+    ctx.fillRect(p.x + 2, p.y + 1, p.w - 4, 11);
+    ctx.strokeRect(p.x + 2, p.y + 1, p.w - 4, 11);
+
+    // Glowing orange optical eye
+    ctx.fillStyle = "#ff7b00";
+    ctx.beginPath();
+    ctx.arc(cx + (p.facing > 0 ? 4 : -4), p.y + 6.5, 3, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   }
 
@@ -841,8 +922,9 @@
     state.time += dt;
 
     if (!state.completed) {
-      updatePlayer(dt);
+      state.characters.forEach((char, idx) => updateCharacter(char, idx, dt));
       updateCube(dt);
+      checkChamberComplete();
     }
     updateParticles(dt);
 
@@ -854,10 +936,6 @@
     requestAnimationFrame(loop);
   }
 
-  function isJumpKey(code) {
-    return code === "Space" || code === "KeyW" || code === "ArrowUp";
-  }
-
   window.addEventListener("keydown", (e) => {
     if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(e.code)) {
       e.preventDefault();
@@ -866,18 +944,24 @@
       loadLevel(state.levelIndex);
       return;
     }
-    if (isJumpKey(e.code) && !state.keys.has(e.code)) {
-      state.player.jumpBufferTimer = PHYSICS.jumpBufferTime;
-    }
+
+    state.characters.forEach((char, idx) => {
+      if (e.code === char.controls.jump && !state.keys.has(e.code)) {
+        char.jumpBufferTimer = PHYSICS.jumpBufferTime;
+        state.activeShooterIndex = idx;
+      }
+    });
+
     state.keys.add(e.code);
   });
 
   window.addEventListener("keyup", (e) => {
     state.keys.delete(e.code);
-    // Variable jump height: releasing jump early cuts upward velocity
-    if (isJumpKey(e.code) && state.player.vy < 0) {
-      state.player.vy *= PHYSICS.jumpCutMultiplier;
-    }
+    state.characters.forEach((char) => {
+      if (e.code === char.controls.jump && char.vy < 0) {
+        char.vy *= PHYSICS.jumpCutMultiplier;
+      }
+    });
   });
 
   canvas.addEventListener("mousemove", (e) => {
