@@ -114,6 +114,24 @@
     color: Math.random() > 0.5 ? "#00e5ff" : "#a855f7"
   }));
 
+  const teleportBursts = [];
+
+  function spawnTeleportBurst(x, y, color) {
+    for (let i = 0; i < 14; i++) {
+      const angle = (Math.PI * 2 * i) / 14 + Math.random() * 0.3;
+      const speed = 70 + Math.random() * 110;
+      teleportBursts.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        life: 0.35,
+        maxLife: 0.35,
+        color
+      });
+    }
+  }
+
   function createCharacter(id, name, color, w, h, controls) {
     return {
       id,
@@ -388,6 +406,8 @@
     }
 
     char.vy = Math.min(PHYSICS.maxFall, char.vy + PHYSICS.gravity * dt);
+    const preVx = char.vx;
+    const preVy = char.vy;
     moveAndCollide(char, dt);
 
     if (char.onGround && Math.abs(char.vx) > 20) {
@@ -425,7 +445,7 @@
       return;
     }
 
-    tryTeleportEntity(char);
+    tryTeleportEntity(char, preVx, preVy);
 
     // Check if character is at the exit airlock
     const exitRect = {
@@ -456,6 +476,8 @@
     if (c.portalCooldown > 0) c.portalCooldown -= dt;
 
     c.vy = Math.min(PHYSICS.maxFall, c.vy + PHYSICS.gravity * dt);
+    const preVx = c.vx;
+    const preVy = c.vy;
     moveAndCollide(c, dt);
 
     if (c.onGround) {
@@ -463,39 +485,72 @@
       if (Math.abs(c.vx) < 4) c.vx = 0;
     }
 
-    tryTeleportEntity(c);
+    tryTeleportEntity(c, preVx, preVy);
   }
 
-  function tryTeleportEntity(entity) {
+  function tryTeleportEntity(entity, preVx = entity.vx, preVy = entity.vy) {
     if (entity.portalCooldown > 0) return;
     if (!state.portals.blue || !state.portals.orange) return;
 
     const pairs = [
-      { entry: state.portals.blue, exit: state.portals.orange },
-      { entry: state.portals.orange, exit: state.portals.blue }
+      { entry: state.portals.blue, exit: state.portals.orange, entryColor: "#00e5ff", exitColor: "#ff7b00" },
+      { entry: state.portals.orange, exit: state.portals.blue, entryColor: "#ff7b00", exitColor: "#00e5ff" }
     ];
 
-    for (const { entry, exit } of pairs) {
-      const triggerRect = {
-        x: entry.col * TILE + entry.nx * 14 - 4,
-        y: entry.row * TILE + entry.ny * 14 - 4,
-        w: TILE + 8,
-        h: TILE + 8
-      };
+    for (const { entry, exit, entryColor, exitColor } of pairs) {
+      // Precise trigger strip along the entry portal's wall face
+      const triggerRect = entry.nx !== 0
+        ? {
+            x: (entry.col + (entry.nx > 0 ? 1 : 0)) * TILE + (entry.nx > 0 ? -2 : -12),
+            y: entry.row * TILE + 4,
+            w: 14,
+            h: TILE - 8
+          }
+        : {
+            x: entry.col * TILE + 4,
+            y: (entry.row + (entry.ny > 0 ? 1 : 0)) * TILE + (entry.ny > 0 ? -2 : -12),
+            w: TILE - 8,
+            h: 14
+          };
 
-      if (rectOverlap(entity, triggerRect)) {
-        const destX = (exit.col + exit.nx) * TILE + (TILE - entity.w) / 2;
-        const destY = (exit.row + exit.ny) * TILE + (TILE - entity.h) / 2;
-        if (isTileSolid(exit.col + exit.nx, exit.row + exit.ny)) return;
+      if (!rectOverlap(entity, triggerRect)) continue;
 
-        entity.x = destX;
-        entity.y = destY;
-        const speed = Math.max(180, Math.hypot(entity.vx, entity.vy));
-        entity.vx = exit.nx * speed;
-        entity.vy = exit.ny !== 0 ? exit.ny * speed : -120;
-        entity.portalCooldown = 0.3;
-        break;
+      // Ensure destination tile outside the exit portal is clear
+      const destCol = exit.col + exit.nx;
+      const destRow = exit.row + exit.ny;
+      if (isTileSolid(destCol, destRow)) return;
+
+      // Place entity cleanly just outside the exit portal
+      const destX = destCol * TILE + (TILE - entity.w) / 2;
+      const destY = destRow * TILE + (TILE - entity.h) / 2;
+
+      const entryCenterX = entity.x + entity.w / 2;
+      const entryCenterY = entity.y + entity.h / 2;
+
+      entity.x = destX;
+      entity.y = destY;
+
+      // Preserve speed and maintain movement direction relative to exit portal
+      const inSpeedAlongNormal = Math.abs(preVx * entry.nx + preVy * entry.ny);
+      const exitSpeed = Math.max(190, inSpeedAlongNormal);
+
+      if (exit.nx !== 0) {
+        entity.vx = exit.nx * exitSpeed;
+        entity.vy = preVy;
+        if ("facing" in entity) entity.facing = exit.nx;
+      } else {
+        entity.vx = preVx;
+        entity.vy = exit.ny * exitSpeed;
+        if ("facing" in entity && Math.abs(preVx) > 5) {
+          entity.facing = Math.sign(preVx);
+        }
       }
+
+      entity.portalCooldown = 0.25;
+
+      spawnTeleportBurst(entryCenterX, entryCenterY, entryColor);
+      spawnTeleportBurst(destX + entity.w / 2, destY + entity.h / 2, exitColor);
+      break;
     }
   }
 
@@ -768,35 +823,10 @@
     ctx.fillText(`${atExitCount}/2`, ex + TILE / 2, ey - 4);
     ctx.restore();
 
-    // Animated Portals
+    // Glowing Blue & Orange Portals with vortex rings, halo, sparks & placement ripple
     for (const [color, portal] of Object.entries(state.portals)) {
       if (!portal) continue;
-      const px = portal.col * TILE + TILE / 2 + portal.nx * (TILE * 0.42);
-      const py = portal.row * TILE + TILE / 2 + portal.ny * (TILE * 0.42);
-      const pulse = 1 + 0.12 * Math.sin(t * 7);
-      const hex = color === "blue" ? "#00e5ff" : "#ff7b00";
-
-      ctx.save();
-      ctx.shadowColor = hex;
-      ctx.shadowBlur = 18;
-      ctx.fillStyle = hex;
-      ctx.beginPath();
-      if (portal.nx !== 0) {
-        ctx.ellipse(px, py, 5 * pulse, TILE * 0.42 * pulse, 0, 0, Math.PI * 2);
-      } else {
-        ctx.ellipse(px, py, TILE * 0.42 * pulse, 5 * pulse, 0, 0, Math.PI * 2);
-      }
-      ctx.fill();
-
-      ctx.fillStyle = "#ffffff";
-      ctx.beginPath();
-      if (portal.nx !== 0) {
-        ctx.ellipse(px, py, 2, TILE * 0.24, 0, 0, Math.PI * 2);
-      } else {
-        ctx.ellipse(px, py, TILE * 0.24, 2, 0, 0, Math.PI * 2);
-      }
-      ctx.fill();
-      ctx.restore();
+      drawPortal(color, portal, t);
     }
 
     // Companion Cube
@@ -818,20 +848,113 @@
       ctx.restore();
     }
 
-    // Laser Sight Aim Line from active shooter bot
+    // Laser Sight Aim Line & Wall Target Reticle from active shooter bot
     const shooter = state.characters[state.activeShooterIndex];
+    const sx = shooter.x + shooter.w / 2;
+    const sy = shooter.y + shooter.h / 2;
+    const aimTarget = findPortalTarget();
+    const endX = aimTarget ? aimTarget.hitX : state.mouse.x;
+    const endY = aimTarget ? aimTarget.hitY : state.mouse.y;
+
     ctx.save();
     ctx.setLineDash([4, 6]);
-    ctx.strokeStyle = shooter.id === "cyan" ? "rgba(0, 229, 255, 0.28)" : "rgba(255, 123, 0, 0.28)";
+    ctx.strokeStyle = aimTarget && aimTarget.valid
+      ? "rgba(0, 229, 255, 0.42)"
+      : "rgba(148, 163, 184, 0.2)";
     ctx.beginPath();
-    ctx.moveTo(shooter.x + shooter.w / 2, shooter.y + shooter.h / 2);
-    ctx.lineTo(state.mouse.x, state.mouse.y);
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(endX, endY);
     ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (aimTarget) {
+      ctx.strokeStyle = aimTarget.valid ? "#38bdf8" : "rgba(244, 63, 94, 0.55)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(endX, endY, aimTarget.valid ? 6 : 4, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.restore();
 
     // Draw both distinct playable characters
     drawCyanBot(state.characters[0], t);
     drawOrangeBot(state.characters[1], t);
+  }
+
+  function drawPortal(color, portal, t) {
+    const isBlue = color === "blue";
+    const mainHex = isBlue ? "#00e5ff" : "#ff7b00";
+    const brightHex = isBlue ? "#bae6fd" : "#fed7aa";
+    const glowRgba = isBlue ? "rgba(0, 229, 255, 0.32)" : "rgba(255, 123, 0, 0.32)";
+    const vertical = portal.nx !== 0;
+
+    const px = portal.col * TILE + TILE / 2 + portal.nx * (TILE * 0.44);
+    const py = portal.row * TILE + TILE / 2 + portal.ny * (TILE * 0.44);
+    const rx = vertical ? 7 : TILE * 0.44;
+    const ry = vertical ? TILE * 0.44 : 7;
+    const pulse = 1 + 0.08 * Math.sin(t * 7 + (isBlue ? 0 : Math.PI));
+
+    ctx.save();
+
+    // Soft ambient radial glow on the wall & air
+    const halo = ctx.createRadialGradient(px, py, 2, px, py, 32);
+    halo.addColorStop(0, glowRgba);
+    halo.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(px, py, 32, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Placement ripple flash
+    const age = t - (portal.spawnTime || 0);
+    if (age >= 0 && age < 0.35) {
+      const p = age / 0.35;
+      ctx.strokeStyle = mainHex;
+      ctx.globalAlpha = 1 - p;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.ellipse(px, py, rx * (1 + p * 1.4), ry * (1 + p * 1.4), 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
+    // Outer glowing rim
+    ctx.shadowColor = mainHex;
+    ctx.shadowBlur = 22;
+    ctx.fillStyle = mainHex;
+    ctx.beginPath();
+    ctx.ellipse(px, py, rx * pulse, ry * pulse, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Swirling vortex ring arcs
+    ctx.strokeStyle = brightHex;
+    ctx.lineWidth = 2;
+    const spin = (isBlue ? 1 : -1) * t * 5;
+    for (let i = 0; i < 2; i++) {
+      const a0 = spin + i * Math.PI;
+      ctx.beginPath();
+      ctx.ellipse(px, py, rx * 0.78, ry * 0.78, 0, a0, a0 + Math.PI * 0.65);
+      ctx.stroke();
+    }
+
+    // Bright plasma core
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.ellipse(px, py, rx * 0.42, ry * 0.42, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Orbiting energy sparks
+    for (let i = 0; i < 3; i++) {
+      const angle = spin * 1.3 + (i * Math.PI * 2) / 3;
+      const sx = px + Math.cos(angle) * (rx + 4);
+      const sy = py + Math.sin(angle) * (ry + 4);
+      ctx.fillStyle = brightHex;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
   }
 
   // Character 1: Compact rounded Cyan Bot
@@ -936,6 +1059,31 @@
         p.x = Math.random() * canvas.width;
       }
     }
+
+    for (let i = teleportBursts.length - 1; i >= 0; i--) {
+      const b = teleportBursts[i];
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.life -= dt;
+      if (b.life <= 0) {
+        teleportBursts.splice(i, 1);
+      }
+    }
+  }
+
+  function drawTeleportBursts() {
+    for (const b of teleportBursts) {
+      const alpha = Math.max(0, b.life / b.maxLife);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.shadowColor = b.color;
+      ctx.shadowBlur = 10;
+      ctx.fillStyle = b.color;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, 3 * alpha + 1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
   }
 
   let lastTime = performance.now();
@@ -955,6 +1103,7 @@
     drawLabBackground(state.time);
     drawGrid(state.time);
     drawEntities(state.time);
+    drawTeleportBursts();
 
     requestAnimationFrame(loop);
   }
@@ -965,6 +1114,14 @@
     }
     if (e.code === "KeyR") {
       loadLevel(state.levelIndex);
+      return;
+    }
+    if (e.code === "KeyQ") {
+      shootPortal("blue");
+      return;
+    }
+    if (e.code === "KeyE") {
+      shootPortal("orange");
       return;
     }
 
