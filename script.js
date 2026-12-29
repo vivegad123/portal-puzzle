@@ -333,58 +333,77 @@
     return state.grid[row][col] === "D" && !isButtonActive();
   }
 
-  function moveAndCollide(entity, dt) {
-    // Horizontal movement & collision
-    entity.x += entity.vx * dt;
-    const leftCol = Math.floor(entity.x / TILE);
-    const rightCol = Math.floor((entity.x + entity.w - 0.001) / TILE);
-    const topRow = Math.floor(entity.y / TILE);
-    const bottomRow = Math.floor((entity.y + entity.h - 0.001) / TILE);
+  function getTileSolidRect(col, row) {
+    if (col < 0 || col >= COLS || row < 0 || row >= ROWS) {
+      return { x: col * TILE, y: row * TILE, w: TILE, h: TILE };
+    }
+    const tile = state.grid[row][col];
+    if (tile === "#" || tile === "W") {
+      return { x: col * TILE, y: row * TILE, w: TILE, h: TILE };
+    }
+    if (tile === "=") {
+      return { x: col * TILE, y: row * TILE, w: TILE, h: 14 };
+    }
+    if (tile === "|") {
+      return { x: col * TILE + 13, y: row * TILE, w: 14, h: TILE };
+    }
+    if (tile === "D" && !isButtonActive()) {
+      return { x: col * TILE + 12, y: row * TILE, w: 16, h: TILE };
+    }
+    return null;
+  }
 
-    if (entity.vx > 0) {
-      for (let r = topRow; r <= bottomRow; r++) {
-        if (isTileSolid(rightCol, r)) {
-          entity.x = rightCol * TILE - entity.w;
+  function resolveWorldAxis(entity, axis) {
+    const minC = Math.max(0, Math.floor(entity.x / TILE) - 1);
+    const maxC = Math.min(COLS - 1, Math.floor((entity.x + entity.w) / TILE) + 1);
+    const minR = Math.max(0, Math.floor(entity.y / TILE) - 1);
+    const maxR = Math.min(ROWS - 1, Math.floor((entity.y + entity.h) / TILE) + 1);
+
+    for (let r = minR; r <= maxR; r++) {
+      for (let c = minC; c <= maxC; c++) {
+        const rect = getTileSolidRect(c, r);
+        if (!rect || !rectOverlap(entity, rect)) continue;
+
+        if (axis === "x") {
+          const entityCenter = entity.x + entity.w / 2;
+          const rectCenter = rect.x + rect.w / 2;
+          if (entityCenter < rectCenter) {
+            entity.x = rect.x - entity.w;
+          } else {
+            entity.x = rect.x + rect.w;
+          }
           entity.vx = 0;
-          break;
-        }
-      }
-    } else if (entity.vx < 0) {
-      for (let r = topRow; r <= bottomRow; r++) {
-        if (isTileSolid(leftCol, r)) {
-          entity.x = (leftCol + 1) * TILE;
-          entity.vx = 0;
-          break;
+        } else {
+          const entityCenter = entity.y + entity.h / 2;
+          const rectCenter = rect.y + rect.h / 2;
+          if (entityCenter < rectCenter) {
+            entity.y = rect.y - entity.h;
+            entity.onGround = true;
+          } else {
+            entity.y = rect.y + rect.h;
+          }
+          entity.vy = 0;
         }
       }
     }
 
-    // Vertical movement & collision
+    // Clamp inside outer chamber bounds
+    if (entity.x < TILE) {
+      entity.x = TILE;
+      entity.vx = 0;
+    } else if (entity.x + entity.w > (COLS - 1) * TILE) {
+      entity.x = (COLS - 1) * TILE - entity.w;
+      entity.vx = 0;
+    }
+  }
+
+  function moveAndCollide(entity, dt) {
+    entity.x += entity.vx * dt;
+    resolveWorldAxis(entity, "x");
+
     entity.y += entity.vy * dt;
     entity.onGround = false;
-    const leftColV = Math.floor(entity.x / TILE);
-    const rightColV = Math.floor((entity.x + entity.w - 0.001) / TILE);
-    const topRowV = Math.floor(entity.y / TILE);
-    const bottomRowV = Math.floor((entity.y + entity.h - 0.001) / TILE);
-
-    if (entity.vy > 0) {
-      for (let c = leftColV; c <= rightColV; c++) {
-        if (isTileSolid(c, bottomRowV)) {
-          entity.y = bottomRowV * TILE - entity.h;
-          entity.vy = 0;
-          entity.onGround = true;
-          break;
-        }
-      }
-    } else if (entity.vy < 0) {
-      for (let c = leftColV; c <= rightColV; c++) {
-        if (isTileSolid(c, topRowV)) {
-          entity.y = (topRowV + 1) * TILE;
-          entity.vy = 0;
-          break;
-        }
-      }
-    }
+    resolveWorldAxis(entity, "y");
   }
 
   function updateCharacter(char, index, dt) {
@@ -440,16 +459,20 @@
       char.runCycle = 0;
     }
 
-    // Interact with movable boxes & puzzle orbs (stand on top or push horizontally)
+    // Interact with movable boxes & puzzle orbs (stand on top, bump underside, or push smoothly)
     for (const obj of state.objects) {
       if (!rectOverlap(char, obj)) continue;
 
       const prevBottom = char.y + char.h - preVy * dt;
+      const prevTop = char.y - preVy * dt;
       if (preVy >= 0 && prevBottom <= obj.y + 8) {
         char.y = obj.y - char.h;
         char.vy = 0;
         char.onGround = true;
         char.coyoteTimer = PHYSICS.coyoteTime;
+      } else if (preVy < 0 && prevTop >= obj.y + obj.h - 8) {
+        char.y = obj.y + obj.h;
+        char.vy = 0;
       } else {
         const pCenter = char.x + char.w / 2;
         const oCenter = obj.x + obj.w / 2;
@@ -460,6 +483,7 @@
         } else {
           char.x = obj.x + obj.w;
         }
+        resolveWorldAxis(char, "x");
       }
     }
 
@@ -534,6 +558,44 @@
       }
 
       tryTeleportEntity(obj, preVx, preVy);
+    }
+
+    resolveObjectOverlaps();
+  }
+
+  function resolveObjectOverlaps() {
+    for (let i = 0; i < state.objects.length; i++) {
+      for (let j = i + 1; j < state.objects.length; j++) {
+        const a = state.objects[i];
+        const b = state.objects[j];
+        if (!rectOverlap(a, b)) continue;
+
+        const overlapX = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+        const overlapY = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+
+        if (overlapX < overlapY) {
+          const dir = a.x + a.w / 2 < b.x + b.w / 2 ? -1 : 1;
+          a.x += (dir * overlapX) / 2;
+          b.x -= (dir * overlapX) / 2;
+          const avgVx = (a.vx + b.vx) * 0.5;
+          a.vx = avgVx;
+          b.vx = avgVx;
+          resolveWorldAxis(a, "x");
+          resolveWorldAxis(b, "x");
+        } else {
+          if (a.y + a.h / 2 < b.y + b.h / 2) {
+            a.y = b.y - a.h;
+            a.vy = 0;
+            a.onGround = true;
+          } else {
+            b.y = a.y - b.h;
+            b.vy = 0;
+            b.onGround = true;
+          }
+          resolveWorldAxis(a, "y");
+          resolveWorldAxis(b, "y");
+        }
+      }
     }
   }
 
